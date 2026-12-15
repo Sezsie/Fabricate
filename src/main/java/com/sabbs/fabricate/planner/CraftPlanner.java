@@ -98,6 +98,27 @@ public final class CraftPlanner {
      */
     private Map<Item, Integer> protectedReusableTools = java.util.Map.of();
 
+    /**
+     * Which recipes may make the target itself (the last step). Null means any.
+     * Set for one {@link #plan} call when the player picked a specific recipe in
+     * the recipe viewer, so the plan shown and the craft made use that recipe.
+     * Intermediates are never restricted.
+     */
+    private java.util.function.Predicate<RecipeEdge> topLevelRecipe = null;
+
+    /**
+     * Also consider the graph's final-step-only recipes (see {@link RecipeFilter}) for the target
+     * itself. Off for real crafts: the server runs those through {@link ExactCraft} with real
+     * stacks. On for the client preview, so a recipe view can still show what such a craft takes.
+     */
+    private boolean includeFinalStepOnly = false;
+
+    /** See {@link #includeFinalStepOnly}. Returns this planner. */
+    public CraftPlanner includeFinalStepOnly(boolean include) {
+        this.includeFinalStepOnly = include;
+        return this;
+    }
+
     public CraftPlanner(CraftGraph graph) {
         this(
             graph,
@@ -155,8 +176,19 @@ public final class CraftPlanner {
      */
     public Optional<CraftPlan> plan(Item target, int qty, Map<Item, Integer> inventory,
                                     boolean has3x3, Map<Item, Integer> protectedReusableTools) {
+        return plan(target, qty, inventory, has3x3, protectedReusableTools, null);
+    }
+
+    /**
+     * Like {@link #plan(Item, int, Map, boolean, Map)}, but only recipes accepted by
+     * {@code topLevelRecipe} may make the target itself. Null accepts every recipe.
+     */
+    public Optional<CraftPlan> plan(Item target, int qty, Map<Item, Integer> inventory,
+                                    boolean has3x3, Map<Item, Integer> protectedReusableTools,
+                                    java.util.function.Predicate<RecipeEdge> topLevelRecipe) {
         this.protectedReusableTools =
             protectedReusableTools == null ? java.util.Map.of() : protectedReusableTools;
+        this.topLevelRecipe = topLevelRecipe;
 
         Budget budget = new Budget(
             target,
@@ -247,7 +279,15 @@ public final class CraftPlanner {
         // Phase 3: try recipes for the shortfall, exact-change routes first.
         visited.add(target);
         try {
-            for (RecipeEdge recipe : orderByExactChange(graph.getRecipesProducing(target), stillNeed)) {
+            List<RecipeEdge> producers = graph.getRecipesProducing(target);
+            if (depth == 0 && includeFinalStepOnly) {
+                List<RecipeEdge> exact = graph.getExactRecipesProducing(target);
+                if (!exact.isEmpty()) {
+                    producers = new ArrayList<>(producers);
+                    producers.addAll(exact);
+                }
+            }
+            for (RecipeEdge recipe : orderByExactChange(producers, stillNeed)) {
                 budget.countRecipeAttempt(recipe, target, depth);
 
                 // Workstation gating: at a 2x2 inventory grid we can't
@@ -256,6 +296,9 @@ public final class CraftPlanner {
                 // crafting, so each step must be runnable in the player's
                 // current grid.
                 if (!has3x3 && recipe.requiresCraftingTable()) continue;
+
+                // The player picked a specific recipe for the target itself.
+                if (depth == 0 && topLevelRecipe != null && !topLevelRecipe.test(recipe)) continue;
 
                 Map<Item, Integer> invSnap = new HashMap<>(remainingInv);
                 Map<Item, Integer> baseSnap = new HashMap<>(baseCost);

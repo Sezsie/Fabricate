@@ -90,23 +90,18 @@ public final class CraftingGridRegistry {
         return Optional.empty();
     }
 
+    /**
+     * 3x3 access for a player: only through the menu they have open. Nothing carried
+     * (a nearby table or a backpack's crafting upgrade) grants it, so a 3x3 craft is never
+     * made without the grid on screen.
+     */
     public static boolean has3x3Access(ServerPlayer player) {
-        AbstractContainerMenu menu = player.containerMenu;
+        return has3x3Menu(player.containerMenu);
+    }
 
-        // Sophisticated Backpacks: a carried backpack with a Crafting Upgrade
-        // grants a real 3x3 crafting table, so treat it as 3x3 access
-        // regardless of which menu is open (even the plain inventory screen).
-        // Its contents are already pooled into the player's materials by
-        // SophisticatedStorageAccess; this just lets 3x3 recipes through.
-        // Checked first because the InventoryMenu branch below would otherwise
-        // short-circuit to 2x2 for a closed backpack. Gated by the same server
-        // switch that controls backpack material sourcing.
-        if (com.sabbs.fabricate.ModConfig.INCLUDE_BACKPACK_INVENTORY.get()
-            && com.sabbs.fabricate.integration.sophisticated.SophisticatedStorageAccess
-                .hasCraftingUpgrade(player)) {
-            Fabricate.LOGGER.debug("[FAB-grid] 3x3 access granted via carried backpack crafting upgrade");
-            return true;
-        }
+    /** 3x3 access for the given open menu. Usable on the client too, for the recipe viewers' plan preview (EMI and JEI). */
+    public static boolean has3x3Menu(AbstractContainerMenu menu) {
+        if (menu == null) return false;
 
         /*
          * Fast, explicit vanilla paths. These also protect us if something ever

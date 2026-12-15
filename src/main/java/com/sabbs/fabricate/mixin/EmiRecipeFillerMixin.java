@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.sabbs.fabricate.Fabricate;
 import com.sabbs.fabricate.integration.emi.EmiCraftThrottle;
+import com.sabbs.fabricate.integration.emi.EmiPlanFill;
 import com.sabbs.fabricate.network.NetworkHandler;
 import com.sabbs.fabricate.network.PlannerCraftPacket;
 
@@ -20,12 +21,14 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * Intercepts EMI's recipe-fill path, the "+" button on a recipe view, and
- * routes it through the planner instead of EMI's grid-fill logic.
+ * routes it through the planner when Fabricate's plan needs it (see
+ * {@link EmiPlanFill}): a plain fill EMI can do itself stays EMI's.
  *
- * <p>The recipe's output item is dispatched as a {@link PlannerCraftPacket};
- * the server picks the actual recipe path based on the player's inventory.
- * Fires for every recipe, not just Fabricate ones, so the planner is the
- * single source of truth for "click -> craft" behavior.
+ * <p>The recipe's output item and recipe id are dispatched as a
+ * {@link PlannerCraftPacket}; the server makes the output with that recipe as
+ * the last step, picking the intermediate steps from the player's inventory.
+ * Only crafting recipes are taken over: every other category keeps EMI's own
+ * fill behavior.
  *
  * <p>Client-side throttling is shared with {@link EmiScreenManagerMixin} so
  * EMI's two packet-send paths cannot bypass each other.
@@ -43,7 +46,17 @@ public abstract class EmiRecipeFillerMixin {
             CallbackInfoReturnable<Boolean> cir) {
 
         if (!com.sabbs.fabricate.ModConfig.CLIENT_ENABLED.get()) return;
-        if (recipe == null || recipe.getOutputs().isEmpty()) return;
+        // Only crafting recipes. A furnace, smithing or modded machine recipe's "+" fills that
+        // screen as EMI normally would; Fabricate doesn't make those.
+        if (!EmiPlanFill.applies(recipe)) return;
+
+        // Same rule as the button (and JEI's "+"): when EMI can fill the recipe and Fabricate's
+        // plan would only do the same (or there is no plan), EMI's own fill runs. With no plan and
+        // no EMI fill, the request still goes to the server, which can see backpack contents and
+        // explains what's missing otherwise.
+        java.util.Optional<com.sabbs.fabricate.planner.CraftPlan> plan = EmiPlanFill.planFor(recipe);
+        boolean emiCan = EmiPlanFill.emiCanFill(recipe, screen, type, dest, amount);
+        if (emiCan && !EmiPlanFill.usesFabricate(recipe, plan, true)) return;
 
         EmiStack outStack = recipe.getOutputs().get(0);
         ItemStack itemStack = outStack.getItemStack();
@@ -66,10 +79,14 @@ public abstract class EmiRecipeFillerMixin {
         boolean upToMode =
             com.sabbs.fabricate.ModConfig.CRAFT_MODE.get() == com.sabbs.fabricate.ModConfig.CraftMode.UP_TO;
 
-        Fabricate.LOGGER.debug("[FAB-EMI] performFill -> PlannerCraftPacket({}x {}, toCursor={}, upToMode={})",
-            qty, itemStack.getItem(), toCursor, upToMode);
+        // Craft with the recipe that was clicked, so the result matches the plan its view showed.
+        net.minecraft.resources.ResourceLocation recipeId =
+            recipe.getBackingRecipe() != null ? recipe.getBackingRecipe().getId() : null;
 
-        NetworkHandler.sendToServer(new PlannerCraftPacket(itemStack.getItem(), qty, toCursor, upToMode));
+        Fabricate.LOGGER.debug("[FAB-EMI] performFill -> PlannerCraftPacket({}x {}, toCursor={}, upToMode={}, recipe={})",
+            qty, itemStack.getItem(), toCursor, upToMode, recipeId);
+
+        NetworkHandler.sendToServer(new PlannerCraftPacket(itemStack.getItem(), qty, toCursor, upToMode, recipeId));
         EmiCraftThrottle.markAccepted();
 
         cir.setReturnValue(true);

@@ -1,0 +1,621 @@
+{
+  "mod": "mcda",
+  "sets": [
+    {
+      "set": "ARCHER",
+      "stems": [
+        "archer",
+        "archers"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "ARCTIC_FOX",
+      "stems": [
+        "arctic",
+        "arctic_fox",
+        "arctic_fox_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "BATTLE",
+      "stems": [
+        "battle",
+        "battle_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "BEEHIVE",
+      "stems": [
+        "beehive",
+        "beehive_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "BEENEST",
+      "stems": [
+        "beenest",
+        "beenest_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "BLACK_WOLF",
+      "stems": [
+        "black_wolf",
+        "black_wolf_armor",
+        "blackwolf"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "BLUE_MYSTERY",
+      "stems": [
+        "blue_mystery",
+        "blue_mystery_armor",
+        "bluemystery"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "CAULDRON",
+      "stems": [
+        "cauldron",
+        "cauldron_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "CAVE_CRAWLER",
+      "stems": [
+        "cave",
+        "cave_crawler"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "CHAMPION",
+      "stems": [
+        "champion",
+        "champions",
+        "champions_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "CLIMBING_GEAR",
+      "stems": [
+        "climbing",
+        "climbing_gear"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "CURIOUS",
+      "stems": [
+        "curious",
+        "curious_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "DARK",
+      "stems": [
+        "dark",
+        "dark_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "EMBER",
+      "stems": [
+        "ember",
+        "ember_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "EMERALD",
+      "stems": [
+        "emerald",
+        "emerald_gear",
+        "emeraldgear"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "ENTERTAINER",
+      "stems": [
+        "entertainer",
+        "entertainer_garb"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "EVOCATION",
+      "stems": [
+        "evocation",
+        "evocation_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "FOX",
+      "stems": [
+        "fox",
+        "fox_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "FROST",
+      "stems": [
+        "frost",
+        "frost_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "FROST_BITE",
+      "stems": [
+        "frost_bite",
+        "frost_bite_armor",
+        "frostbite"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "FULL_METAL",
+      "stems": [
+        "full_metal",
+        "full_metal_armor",
+        "fullmetal"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GHOSTLY",
+      "stems": [
+        "ghostly",
+        "ghostly_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GHOST_KINDLER",
+      "stems": [
+        "ghost_kindler",
+        "ghostkindler"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GILDED",
+      "stems": [
+        "gilded",
+        "gilded_glory",
+        "gildedglory"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GLOW_SQUID",
+      "stems": [
+        "glow_squid",
+        "glow_squid_armor",
+        "glowsquid"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GOAT",
+      "stems": [
+        "goat",
+        "goat_gear"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GOLDEN_PIGLIN",
+      "stems": [
+        "golden_piglin",
+        "golden_piglin_armor",
+        "goldenpiglin"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GOURDIAN",
+      "stems": [
+        "gourdian",
+        "gourdian_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GREEN_MYSTERY",
+      "stems": [
+        "green_mystery",
+        "green_mystery_armor",
+        "greenmystery"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GRIM",
+      "stems": [
+        "grim",
+        "grim_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "GUARDS",
+      "stems": [
+        "guards",
+        "guards_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "HERO",
+      "stems": [
+        "hero",
+        "heros",
+        "heros_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "HIGHLAND",
+      "stems": [
+        "highland",
+        "highland_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "HUNGRY_HORROR",
+      "stems": [
+        "hungry_horror",
+        "hungryhorror"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "HUNTER",
+      "stems": [
+        "hunter",
+        "hunters"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "LIVING_VINES",
+      "stems": [
+        "living_vines",
+        "living_vines_armor",
+        "livingvines"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "MERCENARY",
+      "stems": [
+        "mercenary",
+        "mercenary_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "MYSTERY",
+      "stems": [
+        "mystery",
+        "white_mystery_armor",
+        "whitemystery"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "NIMBLE_TURTLE",
+      "stems": [
+        "nimble_turtle",
+        "nimble_turtle_armor",
+        "nimbleturtle"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "OCELOT",
+      "stems": [
+        "ocelot",
+        "ocelot_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "OPULENT",
+      "stems": [
+        "opulent",
+        "opulent_armor",
+        "opulentarmor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "PHANTOM",
+      "stems": [
+        "phantom",
+        "phantom_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "PIGLIN",
+      "stems": [
+        "piglin",
+        "piglin_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "PLATE",
+      "stems": [
+        "plate",
+        "plate_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "PURPLE_MYSTERY",
+      "stems": [
+        "purple_mystery",
+        "purple_mystery_armor",
+        "purplemystery"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "RED_MYSTERY",
+      "stems": [
+        "red_mystery",
+        "red_mystery_armor",
+        "redmystery"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "REINFORCED_MAIL",
+      "stems": [
+        "reinforced",
+        "reinforced_mail"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "RENEGADE",
+      "stems": [
+        "renegade",
+        "renegade_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "ROYAL",
+      "stems": [
+        "royal",
+        "royal_guard_armor",
+        "royalguard"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "RUGGED_CLIMBING_GEAR",
+      "stems": [
+        "rugged",
+        "rugged_climbing_gear"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SCALE_MAIL",
+      "stems": [
+        "scale",
+        "scale_mail"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SHADOW_WALKER",
+      "stems": [
+        "shadow_walker",
+        "shadow_walker_armor",
+        "shadowwalker"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SHULKER",
+      "stems": [
+        "shulker",
+        "shulker_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SNOW",
+      "stems": [
+        "snow",
+        "snow_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SOULDANCER",
+      "stems": [
+        "souldancer",
+        "souldancer_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SOUL_ROBE",
+      "stems": [
+        "soul_robe",
+        "soulrobe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SPELUNKER",
+      "stems": [
+        "spelunker",
+        "spelunker_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SPIDER",
+      "stems": [
+        "spider",
+        "spider_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SPLENDID",
+      "stems": [
+        "splendid",
+        "splendid_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SPROUT",
+      "stems": [
+        "sprout",
+        "sprout_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SQUID",
+      "stems": [
+        "squid",
+        "squid_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "STALWART_MAIL",
+      "stems": [
+        "stalwart",
+        "stalwart_armor",
+        "stalwart_mail"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "STURDY_SHULKER",
+      "stems": [
+        "sturdy_shulker",
+        "sturdy_shulker_armor",
+        "sturdyshulker"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "SWEET_TOOTH",
+      "stems": [
+        "sweet_tooth",
+        "sweettooth"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "TELEPORTATION",
+      "stems": [
+        "teleportation",
+        "teleportation_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "THIEF",
+      "stems": [
+        "thief",
+        "thief_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "TITAN",
+      "stems": [
+        "titan",
+        "titans",
+        "titans_shroud"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "TROUBADOUR",
+      "stems": [
+        "troubadour",
+        "troubadour_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "TURTLE",
+      "stems": [
+        "turtle",
+        "turtle_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "UNSTABLE",
+      "stems": [
+        "unstable",
+        "unstable_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "VANGUARD",
+      "stems": [
+        "vanguard",
+        "vanguard_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "VERDANT",
+      "stems": [
+        "verdant",
+        "verdant_robe"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "WITHER",
+      "stems": [
+        "wither",
+        "wither_armor"
+      ],
+      "enabled": true
+    },
+    {
+      "set": "WOLF",
+      "stems": [
+        "wolf",
+        "wolf_armor"
+      ],
+      "enabled": true
+    }
+  ],
+  "version": "5.0.2"
+}

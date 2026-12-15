@@ -1,0 +1,59 @@
+[
+  {
+    "name": "planks: one log gives four planks",
+    "target": "minecraft:oak_planks",
+    "qty": 4,
+    "inventory": { "minecraft:oak_log": 1 },
+    "expect": "craftable",
+    "expectBaseCost": { "minecraft:oak_log": 1 }
+  },
+  {
+    "name": "sticks: two planks give four sticks",
+    "target": "minecraft:stick",
+    "qty": 4,
+    "inventory": { "minecraft:oak_planks": 2 },
+    "expect": "craftable",
+    "expectBaseCost": { "minecraft:oak_planks": 2 }
+  },
+  {
+    "name": "wooden shovel from one log at a crafting table",
+    "target": "minecraft:wooden_shovel",
+    "qty": 1,
+    "has3x3": true,
+    "inventory": { "minecraft:oak_log": 1 },
+    "expect": "craftable",
+    "expectBaseCost": { "minecraft:oak_log": 1 }
+  },
+  {
+    "name": "wooden shovel is refused in the 2x2 inventory grid",
+    "target": "minecraft:wooden_shovel",
+    "qty": 1,
+    "has3x3": false,
+    "inventory": { "minecraft:oak_log": 1 },
+    "expect": "unreachable"
+  },
+  {
+    "name": "wooden shovel from loose planks and sticks",
+    "target": "minecraft:wooden_shovel",
+    "qty": 1,
+    "inventory": { "minecraft:oak_planks": 1, "minecraft:stick": 2 },
+    "expect": "craftable",
+    "expectBaseCost": { "minecraft:oak_planks": 1, "minecraft:stick": 2 }
+  },
+  {
+    "name": "bread from wheat at a crafting table",
+    "target": "minecraft:bread",
+    "qty": 1,
+    "has3x3": true,
+    "inventory": { "minecraft:wheat": 3 },
+    "expect": "craftable",
+    "expectBaseCost": { "minecraft:wheat": 3 }
+  },
+  {
+    "name": "iron pickaxe is unreachable from logs alone",
+    "target": "minecraft:iron_pickaxe",
+    "qty": 1,
+    "inventory": { "minecraft:oak_log": 64 },
+    "expect": "unreachable"
+  }
+]

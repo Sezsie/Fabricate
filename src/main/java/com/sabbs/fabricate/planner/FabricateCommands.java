@@ -29,8 +29,11 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Player-facing commands. Every command routes through {@link PlannerService}
- * so the EMI/JEI click path and these commands hit identical code.
+ * Operator-only debug commands (permission level 2). Every command routes
+ * through {@link PlannerService} so the EMI/JEI click path and these commands
+ * hit identical code. They are op-only because {@code /fabricate-craft} skips
+ * the click path's per-player cooldown and opt-out check, and the plan/reach
+ * commands run a full planner pass on demand.
  *
  * <pre>
  *   /fabricate-plan minecraft:comparator [qty]   -- show what the planner would do, no execution
@@ -51,7 +54,7 @@ public final class FabricateCommands {
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext ctx) {
         dispatcher.register(
             Commands.literal("fabricate-plan")
-                .requires(src -> src.hasPermission(0))
+                .requires(src -> src.hasPermission(2))
                 .then(Commands.argument("item", ItemArgument.item(ctx))
                     .executes(c -> runPlan(c.getSource(),
                         ItemArgument.getItem(c, "item").getItem(), 1))
@@ -62,7 +65,7 @@ public final class FabricateCommands {
 
         dispatcher.register(
             Commands.literal("fabricate-reach")
-                .requires(src -> src.hasPermission(0))
+                .requires(src -> src.hasPermission(2))
                 .executes(c -> runReach(c.getSource(), 20))
                 .then(Commands.argument("sampleSize", IntegerArgumentType.integer(0, 200))
                     .executes(c -> runReach(c.getSource(),
@@ -70,7 +73,7 @@ public final class FabricateCommands {
 
         dispatcher.register(
             Commands.literal("fabricate-craft")
-                .requires(src -> src.hasPermission(0))
+                .requires(src -> src.hasPermission(2))
                 .then(Commands.argument("item", ItemArgument.item(ctx))
                     .executes(c -> runCraft(c.getSource(),
                         ItemArgument.getItem(c, "item").getItem(), 1))

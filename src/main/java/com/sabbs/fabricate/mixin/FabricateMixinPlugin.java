@@ -32,6 +32,7 @@ public final class FabricateMixinPlugin implements IMixinConfigPlugin {
     private static final boolean EMI_PRESENT = isClassResourcePresent("dev/emi/emi/api/EmiPlugin.class");
 
     private static final Set<String> EMI_GATED_MIXINS = Set.of(
+        "com.sabbs.fabricate.mixin.EmiRecipeFillButtonMixin",
         "com.sabbs.fabricate.mixin.EmiRecipeFillerMixin",
         "com.sabbs.fabricate.mixin.EmiScreenManagerMixin"
     );

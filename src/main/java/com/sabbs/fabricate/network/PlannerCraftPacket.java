@@ -43,19 +43,32 @@ public class PlannerCraftPacket {
     private final boolean toCursor;
     private final boolean upToMode;
 
+    /**
+     * The recipe the player clicked in a recipe view, or null for a click on an item
+     * (sidebar, ingredient list). When set, only that recipe may make the target itself,
+     * so the craft matches the plan the view showed. Intermediates are unrestricted.
+     */
+    private final ResourceLocation recipeId;
+
     public PlannerCraftPacket(Item target, int qty, boolean toCursor) {
-        this(ForgeRegistries.ITEMS.getKey(target), qty, toCursor, false);
+        this(ForgeRegistries.ITEMS.getKey(target), qty, toCursor, false, null);
     }
 
     public PlannerCraftPacket(Item target, int qty, boolean toCursor, boolean upToMode) {
-        this(ForgeRegistries.ITEMS.getKey(target), qty, toCursor, upToMode);
+        this(ForgeRegistries.ITEMS.getKey(target), qty, toCursor, upToMode, null);
     }
 
-    private PlannerCraftPacket(ResourceLocation id, int qty, boolean toCursor, boolean upToMode) {
+    public PlannerCraftPacket(Item target, int qty, boolean toCursor, boolean upToMode, ResourceLocation recipeId) {
+        this(ForgeRegistries.ITEMS.getKey(target), qty, toCursor, upToMode, recipeId);
+    }
+
+    private PlannerCraftPacket(ResourceLocation id, int qty, boolean toCursor, boolean upToMode,
+                               ResourceLocation recipeId) {
         this.targetItemId = id;
         this.qty = qty;
         this.toCursor = toCursor;
         this.upToMode = upToMode;
+        this.recipeId = recipeId;
     }
 
     public static void encode(PlannerCraftPacket msg, FriendlyByteBuf buf) {
@@ -63,15 +76,19 @@ public class PlannerCraftPacket {
         buf.writeVarInt(msg.qty);
         buf.writeBoolean(msg.toCursor);
         buf.writeBoolean(msg.upToMode);
+        buf.writeBoolean(msg.recipeId != null);
+        if (msg.recipeId != null) {
+            buf.writeResourceLocation(msg.recipeId);
+        }
     }
 
     public static PlannerCraftPacket decode(FriendlyByteBuf buf) {
-        return new PlannerCraftPacket(
-            buf.readResourceLocation(),
-            buf.readVarInt(),
-            buf.readBoolean(),
-            buf.readBoolean()
-        );
+        ResourceLocation target = buf.readResourceLocation();
+        int qty = buf.readVarInt();
+        boolean toCursor = buf.readBoolean();
+        boolean upToMode = buf.readBoolean();
+        ResourceLocation recipeId = buf.readBoolean() ? buf.readResourceLocation() : null;
+        return new PlannerCraftPacket(target, qty, toCursor, upToMode, recipeId);
     }
 
     public static void handle(PlannerCraftPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -136,8 +153,8 @@ public class PlannerCraftPacket {
                     : PlannerService.DeliveryMode.INVENTORY;
 
                 PlannerService.ExecuteResult result = msg.upToMode
-                    ? PlannerService.planAndExecuteUpTo(player, target, safeQty, mode)
-                    : PlannerService.planAndExecute(player, target, safeQty, mode);
+                    ? PlannerService.planAndExecuteUpTo(player, target, safeQty, mode, msg.recipeId)
+                    : PlannerService.planAndExecute(player, target, safeQty, mode, msg.recipeId);
 
                 if (!result.ok()) {
                     Fabricate.LOGGER.info("[FAB-packet] rejected request from {}: qty={}, target={}, mode={}, craftMode={}, reason={}",

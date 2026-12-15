@@ -145,6 +145,11 @@ public final class SophisticatedStorageAccess {
         return handlers;
     }
 
+    /** True if {@code stack} is a Sophisticated backpack (false when the mod is absent). */
+    public static boolean isBackpack(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && ensureInit() && wrapperFor(stack) != null;
+    }
+
     /**
      * The Sophisticated storage wrapper backing {@code stack} (as an opaque
      * {@code Object}, since we never import its type), or null if the stack is
@@ -255,9 +260,12 @@ public final class SophisticatedStorageAccess {
      * Consume up to {@code amount} of {@code item} from carried backpacks,
      * draining slot by slot across every backpack until satisfied.
      *
+     * <p>Every extraction is recorded in {@code undo} (when non-null) so the
+     * caller can put the items back if the craft has to be abandoned.
+     *
      * @return the number actually removed (0..amount).
      */
-    public static int consume(ServerPlayer player, Item item, int amount) {
+    public static int consume(ServerPlayer player, Item item, int amount, List<Runnable> undo) {
         int remaining = amount;
         for (IItemHandler handler : backpackHandlers(player)) {
             for (int slot = 0; slot < handler.getSlots() && remaining > 0; slot++) {
@@ -267,12 +275,161 @@ public final class SophisticatedStorageAccess {
                     continue;
                 }
                 ItemStack extracted = handler.extractItem(slot, remaining, false);
+                if (extracted.isEmpty()) {
+                    continue;
+                }
                 remaining -= extracted.getCount();
+                if (undo != null) {
+                    final int s = slot;
+                    final ItemStack taken = extracted.copy();
+                    undo.add(() -> putBack(player, handler, s, taken));
+                }
             }
             if (remaining <= 0) {
                 break;
             }
         }
         return amount - remaining;
+    }
+
+    /**
+     * Wear {@code item} tools stored in reachable backpacks in place, one
+     * stack per loan, splitting {@code totalDamage} as evenly as possible
+     * across {@code loans} tools. A tool whose new damage reaches its max
+     * durability breaks (is not put back), matching vanilla tool wear.
+     *
+     * <p>Without this, a tool borrowed from a backpack fell through to the
+     * consume-and-refund path and came back as a brand-new, fully repaired
+     * copy. Each change is recorded in {@code undo} (when non-null).
+     *
+     * @return how many loans were satisfied from backpack tools (0..loans).
+     */
+    public static int wearTools(ServerPlayer player, Item item, int loans, int totalDamage, List<Runnable> undo) {
+        if (loans <= 0) {
+            return 0;
+        }
+        int basePerTool = totalDamage / loans;
+        int extra = totalDamage % loans;
+        int satisfied = 0;
+
+        for (IItemHandler handler : backpackHandlers(player)) {
+            for (int slot = 0; slot < handler.getSlots() && satisfied < loans; slot++) {
+                ItemStack stack = handler.getStackInSlot(slot);
+                if (stack.isEmpty() || stack.getItem() != item || !stack.isDamageableItem()
+                    || com.sabbs.fabricate.ItemProtection.isProtected(stack)) {
+                    continue;
+                }
+
+                // Take exactly one tool out, wear it, and put it back. Working on
+                // an extracted copy (rather than mutating getStackInSlot's result)
+                // keeps handlers that cache or serialize per slot consistent.
+                ItemStack tool = handler.extractItem(slot, 1, false);
+                if (tool.isEmpty()) {
+                    continue;
+                }
+                final ItemStack original = tool.copy();
+                final int s = slot;
+
+                int dmg = basePerTool + (extra > 0 ? 1 : 0);
+                if (extra > 0) extra--;
+                int newDmg = tool.getDamageValue() + dmg;
+
+                if (newDmg >= tool.getMaxDamage()) {
+                    Fabricate.LOGGER.debug("[FAB-sophisticated] backpack tool broke during craft: player={}, tool={}, slot={}",
+                        player.getGameProfile().getName(), original, s);
+                } else {
+                    tool.setDamageValue(newDmg);
+                    ItemStack leftover = handler.insertItem(s, tool, false);
+                    if (!leftover.isEmpty()) {
+                        // The slot refused it back (filter changed mid-call?): keep the
+                        // tool with the player rather than losing it.
+                        giveToPlayer(player, leftover);
+                    }
+                }
+
+                if (undo != null) {
+                    undo.add(() -> {
+                        // Remove whatever we left in the slot (the worn tool, if it
+                        // went back in) and restore the original.
+                        ItemStack inSlot = handler.getStackInSlot(s);
+                        if (!inSlot.isEmpty() && inSlot.getItem() == original.getItem()) {
+                            handler.extractItem(s, 1, false);
+                        }
+                        putBack(player, handler, s, original);
+                    });
+                }
+                satisfied++;
+            }
+            if (satisfied >= loans) {
+                break;
+            }
+        }
+        return satisfied;
+    }
+
+    /** One slot of a reachable backpack, for crafts that need the real stack rather than a count. */
+    public record BackpackSlot(IItemHandler handler, int slot) {
+        public ItemStack peek() {
+            return handler.getStackInSlot(slot);
+        }
+    }
+
+    /** Every non-empty slot across reachable backpacks, protected stacks included. */
+    public static List<BackpackSlot> slots(ServerPlayer player) {
+        List<BackpackSlot> out = new ArrayList<>();
+        for (IItemHandler handler : backpackHandlers(player)) {
+            for (int slot = 0; slot < handler.getSlots(); slot++) {
+                if (!handler.getStackInSlot(slot).isEmpty()) {
+                    out.add(new BackpackSlot(handler, slot));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Extract {@code count} from one backpack slot, recording an undo step. Returns what came out. */
+    public static ItemStack take(ServerPlayer player, BackpackSlot at, int count, List<Runnable> undo) {
+        ItemStack extracted = at.handler().extractItem(at.slot(), count, false);
+        if (!extracted.isEmpty() && undo != null) {
+            final ItemStack taken = extracted.copy();
+            undo.add(() -> putBack(player, at.handler(), at.slot(), taken));
+        }
+        return extracted;
+    }
+
+    /**
+     * Stacks in reachable backpacks that {@link com.sabbs.fabricate.ItemProtection}
+     * keeps off-limits. Used for player-facing "won't use your X" notes.
+     */
+    public static List<ItemStack> protectedStacks(ServerPlayer player) {
+        List<ItemStack> out = new ArrayList<>();
+        for (IItemHandler handler : backpackHandlers(player)) {
+            for (int slot = 0; slot < handler.getSlots(); slot++) {
+                ItemStack stack = handler.getStackInSlot(slot);
+                if (!stack.isEmpty() && com.sabbs.fabricate.ItemProtection.isProtected(stack)) {
+                    out.add(stack);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Re-insert {@code stack} into its original slot; anything that won't fit goes to the player. */
+    private static void putBack(ServerPlayer player, IItemHandler handler, int slot, ItemStack stack) {
+        ItemStack leftover = handler.insertItem(slot, stack.copy(), false);
+        if (!leftover.isEmpty()) {
+            for (int i = 0; i < handler.getSlots() && !leftover.isEmpty(); i++) {
+                leftover = handler.insertItem(i, leftover, false);
+            }
+        }
+        if (!leftover.isEmpty()) {
+            giveToPlayer(player, leftover);
+        }
+    }
+
+    private static void giveToPlayer(ServerPlayer player, ItemStack stack) {
+        if (!player.getInventory().add(stack) && !stack.isEmpty()) {
+            player.drop(stack, false);
+        }
     }
 }

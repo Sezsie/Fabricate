@@ -81,6 +81,15 @@ public final class PlannerService {
 
     /** Compute a {@link CraftPlan} for {@code target} from the player's inventory. */
     public static Optional<CraftPlan> plan(ServerPlayer player, Item target, int qty) {
+        return plan(player, target, qty, null);
+    }
+
+    /**
+     * Like {@link #plan(ServerPlayer, Item, int)}, but when {@code recipeId} is not null only that
+     * recipe may make the target itself (the player picked it in the recipe viewer).
+     * Intermediates may still use any recipe.
+     */
+    public static Optional<CraftPlan> plan(ServerPlayer player, Item target, int qty, ResourceLocation recipeId) {
         Map<Item, Integer> inv = buildMaterialMap(player);
         Map<Item, Integer> protectedTools = buildProtectedReusableTools(player);
         boolean has3x3 = CraftingGridRegistry.has3x3Access(player);
@@ -97,7 +106,13 @@ public final class PlannerService {
             formatItemMap(protectedTools)
         );
 
-        return new CraftPlanner(getGraph(player.server)).plan(target, qty, inv, has3x3, protectedTools);
+        return new CraftPlanner(getGraph(player.server), maxCraftDepth())
+            .plan(target, qty, inv, has3x3, protectedTools, onlyRecipe(recipeId));
+    }
+
+    /** Planner filter accepting only the recipe {@code recipeId}, or null (any recipe) when it's null. */
+    public static java.util.function.Predicate<CraftGraph.RecipeEdge> onlyRecipe(ResourceLocation recipeId) {
+        return recipeId == null ? null : edge -> recipeId.equals(edge.id());
     }
 
     /** Items currently craftable from the player's inventory. This is optimistic and quantity-light. */
@@ -110,7 +125,7 @@ public final class PlannerService {
         /** Target output goes to inventory. Drops at feet if full. */
         INVENTORY,
 
-        /** Target output goes to the player's cursor. Overflow falls back to inventory. */
+        /** Target output goes to the player's cursor. Overflow falls back to inventory, then the ground. */
         CURSOR_FIRST
     }
 
@@ -123,7 +138,23 @@ public final class PlannerService {
 
     /** Plan + execute in one call with explicit delivery mode. */
     public static ExecuteResult planAndExecute(ServerPlayer player, Item target, int qty, DeliveryMode mode) {
-        Optional<CraftPlan> p = plan(player, target, qty);
+        return planAndExecute(player, target, qty, mode, null);
+    }
+
+    /**
+     * Plan + execute, using only {@code recipeId} for the target itself when it is not null
+     * (the recipe the player clicked in the recipe viewer).
+     */
+    public static ExecuteResult planAndExecute(ServerPlayer player, Item target, int qty, DeliveryMode mode,
+                                               ResourceLocation recipeId) {
+        Optional<CraftPlan> p = plan(player, target, qty, recipeId);
+
+        if (p.isEmpty() && ExactCraft.hasRecipes(player, target)) {
+            // Recipes that carry item data (backpack upgrades, NBT results)
+            // can't be planned in item counts; craft them like a crafting
+            // table would, with real stacks, as the final step.
+            return ExactCraft.craft(player, target, qty, mode, recipeId);
+        }
 
         if (p.isEmpty()) {
             Fabricate.LOGGER.info(
@@ -182,15 +213,35 @@ public final class PlannerService {
         int qty,
         DeliveryMode mode
     ) {
+        return planAndExecuteUpTo(player, target, qty, mode, null);
+    }
+
+    /** {@link #planAndExecuteUpTo(ServerPlayer, Item, int, DeliveryMode)}, limited to {@code recipeId} when set. */
+    public static ExecuteResult planAndExecuteUpTo(
+        ServerPlayer player,
+        Item target,
+        int qty,
+        DeliveryMode mode,
+        ResourceLocation recipeId
+    ) {
         // Fast path: the full plan works first try.
-        Optional<CraftPlan> direct = plan(player, target, qty);
+        Optional<CraftPlan> direct = plan(player, target, qty, recipeId);
         if (direct.isPresent()) {
             return execute(player, direct.get(), mode);
+        }
+        if (ExactCraft.hasRecipes(player, target)) {
+            ExecuteResult exact = ExactCraft.craft(player, target, qty, mode, recipeId);
+            if (exact.ok()) {
+                return exact;
+            }
         }
 
         boolean has3x3 = CraftingGridRegistry.has3x3Access(player);
         CraftGraph graph = getGraph(player.server);
         List<CraftGraph.RecipeEdge> producers = graph.getRecipesProducing(target);
+        if (recipeId != null) {
+            producers = producers.stream().filter(e -> recipeId.equals(e.id())).toList();
+        }
 
         if (producers.isEmpty()) {
             Fabricate.LOGGER.info(
@@ -256,7 +307,7 @@ public final class PlannerService {
 
             // After each pass that made progress, re-try the top-level.
             if (progress) {
-                Optional<CraftPlan> retry = plan(player, target, qty);
+                Optional<CraftPlan> retry = plan(player, target, qty, recipeId);
                 if (retry.isPresent()) {
                     ExecuteResult finalRes = execute(player, retry.get(), mode);
                     if (finalRes.ok()) {
@@ -392,6 +443,13 @@ public final class PlannerService {
             }
         }
 
+        // Everything below mutates the player's inventory and backpacks. The
+        // journal lets us put every item back exactly where it was if any step
+        // comes up short, so a craft is all-or-nothing: it never hands out an
+        // output it didn't fully pay for, and never eats materials for an
+        // output it didn't deliver.
+        ExecutionJournal journal = new ExecutionJournal(pInv);
+
         // Working copies of baseCost / byproducts so the tool-damage pre-pass
         // can debit them without mutating the plan record.
         Map<Item, Integer> baseCost = new HashMap<>(plan.baseCost());
@@ -406,7 +464,7 @@ public final class PlannerService {
         // breaking. If the planned damage would actually break the tool, we
         // shrink the stack but still debit byproducts so we don't refund a
         // pristine replacement.
-        applyToolDamage(player, plan.toolDamage(), baseCost, byproducts);
+        applyToolDamage(player, plan.toolDamage(), baseCost, byproducts, journal);
 
         // Pre-pass for protected (enchanted) tools loaned to a reusable slot as
         // a last resort. These are absent from baseCost/byproducts on purpose,
@@ -422,7 +480,8 @@ public final class PlannerService {
             Item item = entry.getKey();
             int toConsume = entry.getValue();
 
-            for (int i = 0; i < pInv.getContainerSize() && toConsume > 0; i++) {
+            for (int i : materialSlots(pInv)) {
+                if (toConsume <= 0) break;
                 ItemStack stack = pInv.getItem(i);
 
                 // Skip protected stacks so we consume exactly what the planner
@@ -437,16 +496,45 @@ public final class PlannerService {
 
             if (toConsume > 0 && com.sabbs.fabricate.ModConfig.INCLUDE_BACKPACK_INVENTORY.get()) {
                 int fromStorage = com.sabbs.fabricate.integration.sophisticated.SophisticatedStorageAccess
-                    .consume(player, item, toConsume);
+                    .consume(player, item, toConsume, journal.backpackUndo());
                 toConsume -= fromStorage;
+            }
+
+            if (toConsume > 0) {
+                // The pre-check passed but the items weren't actually there to
+                // take (a backpack slot refused extraction, or something moved).
+                // Undo everything rather than deliver a partly-paid craft.
+                Fabricate.LOGGER.info(
+                    "[FAB-exec] could not collect materials, rolling back: player={}, item={}, short={}",
+                    player.getGameProfile().getName(),
+                    ForgeRegistries.ITEMS.getKey(item),
+                    toConsume
+                );
+                journal.rollback(player);
+                return ExecuteResult.fail("inventory changed between plan and execute");
             }
         }
 
+        // Materials are spent: tell the rest of the game about each craft, the
+        // way taking results from a crafting table would (stats, advancements,
+        // recipe book, ItemCraftedEvent listeners). The top-level step is the
+        // planner's last; keep its post-hook stack so any data an item's craft
+        // hook adds survives delivery.
+        ItemStack finalCrafted = ItemStack.EMPTY;
+        List<CraftPlan.Step> steps = plan.steps();
+        for (int i = 0; i < steps.size(); i++) {
+            ItemStack last = CraftEvents.fireStep(player, steps.get(i));
+            if (i == steps.size() - 1 && last.getItem() == plan.target()) {
+                finalCrafted = last;
+            }
+        }
+        ItemStack template = finalCrafted.isEmpty() ? new ItemStack(plan.target()) : finalCrafted;
+
         // Give the target output.
         if (mode == DeliveryMode.CURSOR_FIRST) {
-            deliverToCursor(player, plan.target(), plan.targetCount());
+            deliverToCursor(player, template, plan.targetCount());
         } else {
-            giveOrDrop(player, plan.target(), plan.targetCount());
+            giveOrDrop(player, template, plan.targetCount());
         }
 
         // Byproducts always go to inventory regardless of delivery mode.
@@ -466,15 +554,71 @@ public final class PlannerService {
     }
 
     /**
-     * Places {@code qty} of {@code target} on the player's cursor, merging with
-     * any matching carried stack and filling it up to the stack limit. Any
-     * overflow that doesn't fit on the cursor is dropped on the ground (split
-     * into stack-sized drops), NOT routed into the inventory - cursor-delivery
-     * is a "give it to my hand" gesture, so the rest spills out rather than
-     * quietly filling backpack/inventory slots the player didn't ask to use.
+     * Undo log for one {@link #execute} call. The player's own inventory is
+     * snapshotted up front (cheap: 41 stack copies) and restored wholesale;
+     * backpack changes are recorded as individual undo actions because
+     * Sophisticated's handlers have to be written through their own API.
      */
-    private static void deliverToCursor(ServerPlayer player, Item target, int qty) {
-        ItemStack output = new ItemStack(target, qty);
+    static final class ExecutionJournal {
+        private final Inventory inventory;
+        private final ItemStack[] snapshot;
+        private final List<Runnable> backpackUndo = new ArrayList<>();
+        private final Set<Integer> touchedSlots = new HashSet<>();
+
+        ExecutionJournal(Inventory inventory) {
+            this.inventory = inventory;
+            this.snapshot = new ItemStack[inventory.getContainerSize()];
+            for (int i = 0; i < snapshot.length; i++) {
+                snapshot[i] = inventory.getItem(i).copy();
+            }
+        }
+
+        List<Runnable> backpackUndo() {
+            return backpackUndo;
+        }
+
+        /** Mark an inventory slot whose stack itself was used up, so rollback always restores it. */
+        void touch(int slot) {
+            touchedSlots.add(slot);
+        }
+
+        void rollback(ServerPlayer player) {
+            for (int i = 0; i < snapshot.length; i++) {
+                // Backpack stacks are normally never edited directly (they're
+                // protected as materials); their contents are rolled back
+                // through the undo log below. Restoring the stack too could
+                // double up the contents on versions that keep them in the
+                // stack's NBT. The exception is a backpack that was itself used
+                // as a recipe input (an upgrade), which must come back.
+                if (!touchedSlots.contains(i)
+                    && com.sabbs.fabricate.integration.sophisticated.SophisticatedStorageAccess.isBackpack(snapshot[i])) {
+                    continue;
+                }
+                inventory.setItem(i, snapshot[i].copy());
+            }
+            // Newest first, so overlapping slot edits unwind in order.
+            for (int i = backpackUndo.size() - 1; i >= 0; i--) {
+                try {
+                    backpackUndo.get(i).run();
+                } catch (Throwable t) {
+                    Fabricate.LOGGER.error("[FAB-exec] backpack rollback step failed for {}",
+                        player.getGameProfile().getName(), t);
+                }
+            }
+            inventory.setChanged();
+        }
+    }
+
+    /**
+     * Places {@code qty} of {@code target} on the player's cursor, merging with
+     * any matching carried stack and filling it up to the stack limit. Whatever
+     * doesn't fit on the cursor (the player is holding a different item, or the
+     * stack is full) goes to the inventory, then drops at the player's feet
+     * only if the inventory is full as well.
+     */
+    static void deliverToCursor(ServerPlayer player, ItemStack template, int qty) {
+        Item target = template.getItem();
+        ItemStack output = template.copyWithCount(qty);
         ItemStack carried = player.containerMenu.getCarried();
         int limit = output.getMaxStackSize();
 
@@ -506,12 +650,15 @@ public final class PlannerService {
 
         if (!output.isEmpty()) {
             Fabricate.LOGGER.debug(
-                "[FAB-cursor] overflow beyond cursor stack, dropping remainder on ground: player={}, remainder={}",
+                "[FAB-cursor] cursor can't take it all, sending remainder to inventory: player={}, remainder={}",
                 player.getGameProfile().getName(),
                 describeStack(output)
             );
 
-            dropOnGround(player, output.getItem(), output.getCount());
+            // Holding a different item, or a full stack of this one: the rest
+            // goes to the inventory like any other craft, and only drops at the
+            // player's feet if the inventory is full too.
+            giveOrDrop(player, output, output.getCount());
         }
 
         int stateId = player.containerMenu.incrementStateId();
@@ -569,7 +716,8 @@ public final class PlannerService {
         ServerPlayer player,
         Map<Item, Integer> toolDamage,
         Map<Item, Integer> baseCost,
-        Map<Item, Integer> byproducts
+        Map<Item, Integer> byproducts,
+        ExecutionJournal journal
     ) {
         if (toolDamage == null || toolDamage.isEmpty()) {
             return;
@@ -594,7 +742,8 @@ public final class PlannerService {
             int extra = totalDamage % loans;
             int remainingLoans = loans;
 
-            for (int i = 0; i < pInv.getContainerSize() && remainingLoans > 0; i++) {
+            for (int i : materialSlots(pInv)) {
+                if (remainingLoans <= 0) break;
                 ItemStack stack = pInv.getItem(i);
                 if (stack.isEmpty() || stack.getItem() != tool) continue;
                 if (!stack.isDamageableItem()) continue;
@@ -636,6 +785,23 @@ public final class PlannerService {
                 dec(byproducts, tool, 1);
                 remainingLoans--;
             }
+
+            // Tools borrowed from a backpack are worn in place there too.
+            // Without this they fell through to consume-and-refund and came
+            // back fully repaired. Leftover damage is the damage share the
+            // main-inventory tools didn't take.
+            if (remainingLoans > 0 && com.sabbs.fabricate.ModConfig.INCLUDE_BACKPACK_INVENTORY.get()) {
+                int handledLoans = loans - remainingLoans;
+                int leftoverDamage = Math.max(0, totalDamage - (basePerTool * handledLoans
+                    + Math.min(handledLoans, totalDamage % loans)));
+                int fromBackpacks = com.sabbs.fabricate.integration.sophisticated.SophisticatedStorageAccess
+                    .wearTools(player, tool, remainingLoans, leftoverDamage, journal.backpackUndo());
+                for (int k = 0; k < fromBackpacks; k++) {
+                    dec(baseCost, tool, 1);
+                    dec(byproducts, tool, 1);
+                }
+                remainingLoans -= fromBackpacks;
+            }
         }
     }
 
@@ -671,7 +837,8 @@ public final class PlannerService {
             int remainingDamage = entry.getValue();
             if (remainingDamage <= 0) continue;
 
-            for (int i = 0; i < pInv.getContainerSize() && remainingDamage > 0; i++) {
+            for (int i : materialSlots(pInv)) {
+                if (remainingDamage <= 0) break;
                 ItemStack stack = pInv.getItem(i);
                 if (stack.isEmpty() || stack.getItem() != tool) continue;
                 if (!stack.isDamageableItem()) continue;
@@ -698,12 +865,17 @@ public final class PlannerService {
     }
 
     private static void giveOrDrop(ServerPlayer player, Item item, int total) {
+        giveOrDrop(player, new ItemStack(item), total);
+    }
+
+    /** Give {@code total} copies of {@code template} (count ignored), stack by stack; drop what won't fit. */
+    static void giveOrDrop(ServerPlayer player, ItemStack template, int total) {
         int remaining = total;
-        int max = item.getMaxStackSize();
+        int max = template.getMaxStackSize();
 
         while (remaining > 0) {
             int give = Math.min(remaining, max);
-            ItemStack stack = new ItemStack(item, give);
+            ItemStack stack = template.copyWithCount(give);
 
             player.getInventory().add(stack);
 
@@ -720,27 +892,6 @@ public final class PlannerService {
             remaining -= give;
         }
     }
-
-    /**
-     * Drops {@code total} of {@code item} on the ground at the player's feet,
-     * split into stack-sized drops (each up to the item's max stack size).
-     * Unlike {@link #giveOrDrop}, this never touches the inventory - used for
-     * cursor-delivery overflow, which the player asked to receive on the cursor
-     * rather than into storage.
-     */
-    private static void dropOnGround(ServerPlayer player, Item item, int total) {
-        int remaining = total;
-        int max = item.getMaxStackSize();
-
-        while (remaining > 0) {
-            int give = Math.min(remaining, max);
-            player.drop(new ItemStack(item, give), false);
-            remaining -= give;
-        }
-    }
-
-    /** Max recursion depth for the failure-explanation walk. */
-    private static final int FAILURE_MAX_DEPTH = 8;
 
     /**
      * Wall-clock budget for one {@link #explainFailure} call. Failure messages
@@ -794,7 +945,24 @@ public final class PlannerService {
 
         Component title = Component.literal("Cannot craft " + targetName);
 
+        // A final-step (real-stack) attempt that just failed knows exactly why:
+        // which item was missing, or that two backpacks made the choice unclear.
+        String exactFailure = ExactCraft.takeFailure(player);
+        if (producers.isEmpty() && exactFailure != null) {
+            return new FailureFeedback(title, Component.literal(exactFailure));
+        }
+
         if (producers.isEmpty()) {
+            // The graph can be empty for an item that does have crafting
+            // recipes: they may be blacklisted by the pack, or left out because
+            // crafting them by hand carries item data over. Tell the player to
+            // craft it themselves rather than claim no recipe exists.
+            if (hasAnyCraftingRecipe(player.server, target)) {
+                return new FailureFeedback(
+                    title,
+                    Component.literal(targetName + " can't be crafted automatically. Craft it by hand instead.")
+                );
+            }
             return new FailureFeedback(
                 title,
                 Component.literal("No crafting recipe produces " + idOrName(targetId, targetName) + ".")
@@ -848,8 +1016,70 @@ public final class PlannerService {
 
         return new FailureFeedback(
             title,
-            Component.literal("Missing: " + formatMissingItems(shortfall))
+            Component.literal("Missing: " + formatMissingItems(shortfall)
+                + protectedNote(player, usableProducers, shortfall))
         );
+    }
+
+    /** True if any loaded crafting recipe (filtered out of the graph or not) outputs {@code item}. */
+    private static boolean hasAnyCraftingRecipe(MinecraftServer server, Item item) {
+        var registryAccess = server.registryAccess();
+        for (var recipe : server.getRecipeManager().getAllRecipesFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING)) {
+            try {
+                if (recipe.getResultItem(registryAccess).getItem() == item) return true;
+            } catch (Throwable ignored) {
+                // A broken modded recipe shouldn't break the failure message.
+            }
+        }
+        return false;
+    }
+
+    /**
+     * When the player is "missing" something they're actually holding, it's
+     * almost always because the stack is protected (enchanted, renamed, has
+     * special data). Say so, or the message reads like Fabricate can't see
+     * their items. Empty string when nothing relevant is protected.
+     */
+    private static String protectedNote(
+        ServerPlayer player,
+        List<CraftGraph.RecipeEdge> producers,
+        Map<MissingIngredient, Integer> shortfall
+    ) {
+        Set<Item> relevant = new HashSet<>();
+        for (CraftGraph.RecipeEdge edge : producers) {
+            for (CraftGraph.IngredientSlot slot : edge.inputs()) {
+                relevant.addAll(slot.acceptedItems());
+            }
+        }
+        Set<String> missingLabels = new HashSet<>();
+        for (MissingIngredient m : shortfall.keySet()) {
+            missingLabels.add(m.label());
+        }
+
+        List<ItemStack> held = new ArrayList<>();
+        Inventory inv = player.getInventory();
+        for (int i : materialSlots(inv)) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty() && com.sabbs.fabricate.ItemProtection.isProtected(stack)) {
+                held.add(stack);
+            }
+        }
+        if (com.sabbs.fabricate.ModConfig.INCLUDE_BACKPACK_INVENTORY.get()) {
+            held.addAll(com.sabbs.fabricate.integration.sophisticated.SophisticatedStorageAccess.protectedStacks(player));
+        }
+
+        java.util.LinkedHashSet<String> notes = new java.util.LinkedHashSet<>();
+        for (ItemStack stack : held) {
+            Item item = stack.getItem();
+            if (!relevant.contains(item) && !missingLabels.contains(displayItem(item))) continue;
+            var reason = com.sabbs.fabricate.ItemProtection.reason(stack);
+            if (reason == null) continue;
+            notes.add(stack.getHoverName().getString() + " (" + reason.label() + ")");
+            if (notes.size() >= 3) break;
+        }
+
+        if (notes.isEmpty()) return "";
+        return ". Kept safe, not used: " + String.join(", ", notes);
     }
 
     /**
@@ -963,7 +1193,7 @@ public final class PlannerService {
 
         // Phase 2: terminal conditions - report the item itself.
         boolean budgetExceeded = System.nanoTime() > deadlineNanos;
-        boolean depthExceeded = depth >= FAILURE_MAX_DEPTH;
+        boolean depthExceeded = depth >= maxCraftDepth();
         boolean cycle = visited.contains(item);
         List<CraftGraph.RecipeEdge> producers = graph.getRecipesProducing(item);
 
@@ -1248,17 +1478,19 @@ public final class PlannerService {
     }
 
     /**
-     * Like {@link #inventoryToMap}, but excludes stacks that
-     * {@link com.sabbs.fabricate.ItemProtection#isProtected} refuses to let
-     * Fabricate consume (enchanted gear, etc.). This is what feeds the planner
-     * via {@link #buildMaterialMap}, so a protected stack is invisible to
-     * planning; the matching skip in {@link #execute} and
+     * The planner's material pool for a player inventory: like {@link #inventoryToMap}, but only
+     * the {@link #materialSlots} and without stacks that
+     * {@link com.sabbs.fabricate.ItemProtection#isProtected} refuses to let Fabricate consume
+     * (enchanted gear, etc.). This feeds the planner via {@link #buildMaterialMap}, so a protected
+     * stack is invisible to planning; the matching skip in {@link #execute} and
      * {@link #applyToolDamage} keeps the two views in agreement.
+     *
+     * <p>Public so the client-side plan preview (EMI and JEI) counts items exactly as the server does.
      */
-    private static Map<Item, Integer> materialInventoryToMap(Inventory inv) {
+    public static Map<Item, Integer> materialInventoryToMap(Inventory inv) {
         Map<Item, Integer> counts = new HashMap<>();
 
-        for (int i = 0; i < inv.getContainerSize(); i++) {
+        for (int i : materialSlots(inv)) {
             ItemStack stack = inv.getItem(i);
 
             if (stack.isEmpty() || com.sabbs.fabricate.ItemProtection.isProtected(stack)) {
@@ -1279,16 +1511,20 @@ public final class PlannerService {
      * in place, never destroyed - rather than fail a craft when the enchanted
      * tool is the only copy the player owns.
      *
-     * <p>Main-inventory only for now: wearing a tool that lives inside a
-     * Sophisticated backpack in place needs a dedicated bridge method (and is
-     * tangled with the separate backpack-repair bug), so protected backpack
-     * tools stay hidden until that lands.
+     * <p>Main-inventory only: unprotected tools in a backpack are worn in place
+     * through {@code SophisticatedStorageAccess.wearTools}, but borrowing a
+     * protected tool from a backpack would need the same never-break floor
+     * there, so protected backpack tools stay hidden for now.
      */
-    private static Map<Item, Integer> buildProtectedReusableTools(ServerPlayer player) {
+    static Map<Item, Integer> buildProtectedReusableTools(ServerPlayer player) {
+        return protectedReusableToolsOf(player.getInventory());
+    }
+
+    /** Protected reusable tools in an inventory, by count. Public for the client-side plan preview (EMI and JEI). */
+    public static Map<Item, Integer> protectedReusableToolsOf(Inventory inv) {
         Map<Item, Integer> counts = new HashMap<>();
 
-        Inventory inv = player.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
+        for (int i : materialSlots(inv)) {
             ItemStack stack = inv.getItem(i);
             if (stack.isEmpty()) continue;
             if (!com.sabbs.fabricate.ItemProtection.isProtected(stack)) continue;
@@ -1308,7 +1544,7 @@ public final class PlannerService {
      * pre-execute availability check, and failure explanations, so they all
      * agree on what the player can reach.
      */
-    private static Map<Item, Integer> buildMaterialMap(ServerPlayer player) {
+    static Map<Item, Integer> buildMaterialMap(ServerPlayer player) {
         Map<Item, Integer> counts = materialInventoryToMap(player.getInventory());
 
         if (com.sabbs.fabricate.ModConfig.INCLUDE_BACKPACK_INVENTORY.get()) {
@@ -1320,6 +1556,29 @@ public final class PlannerService {
         }
 
         return counts;
+    }
+
+    /**
+     * Inventory slots Fabricate may take materials from: the 36 main slots and
+     * the offhand. Worn armor is left alone; nobody expects a craft to strip
+     * the boots off their feet.
+     */
+    static int[] materialSlots(Inventory inv) {
+        int main = Math.min(Inventory.INVENTORY_SIZE, inv.getContainerSize());
+        boolean hasOffhand = Inventory.SLOT_OFFHAND < inv.getContainerSize();
+        int[] slots = new int[main + (hasOffhand ? 1 : 0)];
+        for (int i = 0; i < main; i++) slots[i] = i;
+        if (hasOffhand) slots[main] = Inventory.SLOT_OFFHAND;
+        return slots;
+    }
+
+    /** {@link com.sabbs.fabricate.ModConfig#MAX_CRAFT_DEPTH}, or the default if the server config isn't loaded. */
+    public static int maxCraftDepth() {
+        try {
+            return com.sabbs.fabricate.ModConfig.MAX_CRAFT_DEPTH.get();
+        } catch (IllegalStateException notLoaded) {
+            return 16;
+        }
     }
 
     private static void dec(Map<Item, Integer> map, Item item, int amount) {
@@ -1370,7 +1629,7 @@ public final class PlannerService {
             + stack.getCount();
     }
 
-    private static String displayItem(Item item) {
+    static String displayItem(Item item) {
         return item.getDefaultInstance().getHoverName().getString();
     }
 

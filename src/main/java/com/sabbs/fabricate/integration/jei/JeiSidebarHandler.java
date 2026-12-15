@@ -114,9 +114,10 @@ public final class JeiSidebarHandler {
     }
 
     /**
-     * True if this client has sent a JEI Fabricate packet too recently.
+     * True if this client has sent a JEI Fabricate packet too recently. Shared with
+     * {@link JeiPlanTransferHandler} so the sidebar and the "+" button can't bypass each other.
      */
-    private static boolean isClientClickOnCooldown() {
+    static boolean isClientClickOnCooldown() {
         long now = System.currentTimeMillis();
         return now - lastCraftPacketSentMs < com.sabbs.fabricate.FabricateLimits.CLIENT_CLICK_COOLDOWN_MS;
     }
@@ -124,7 +125,7 @@ public final class JeiSidebarHandler {
     /**
      * Mark that this client just sent a JEI Fabricate packet.
      */
-    private static void markClientClickAccepted() {
+    static void markClientClickAccepted() {
         lastCraftPacketSentMs = System.currentTimeMillis();
     }
 }

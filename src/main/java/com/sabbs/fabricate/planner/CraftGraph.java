@@ -74,19 +74,34 @@ public final class CraftGraph {
     private final Map<Item, List<RecipeEdge>> byOutput;
     private final Map<Item, List<RecipeEdge>> byInput;
     private final List<RecipeEdge> allEdges;
+    private final Map<Item, List<RecipeEdge>> exactByOutput;
 
     private CraftGraph(Map<Item, List<RecipeEdge>> byOutput,
                        Map<Item, List<RecipeEdge>> byInput,
-                       List<RecipeEdge> allEdges) {
+                       List<RecipeEdge> allEdges,
+                       Map<Item, List<RecipeEdge>> exactByOutput) {
         this.byOutput = byOutput;
         this.byInput = byInput;
         this.allEdges = allEdges;
+        this.exactByOutput = exactByOutput;
     }
 
     public static CraftGraph build(RecipeManager manager, RegistryAccess registryAccess) {
-        Map<Item, List<RecipeEdge>> byOutput = new HashMap<>();
-        Map<Item, List<RecipeEdge>> byInput = new HashMap<>();
+        return build(manager, registryAccess, RecipeFilter.fromConfig());
+    }
+
+    /**
+     * Build with an explicit {@link RecipeFilter}. Recipes the filter rejects
+     * never become planner edges, so the planner, reachability, and failure
+     * explanations all treat them as if they didn't exist. Rejected recipes
+     * that only carry item data are indexed as final-step only (see
+     * {@link #getExactRecipesProducing}).
+     */
+    public static CraftGraph build(RecipeManager manager, RegistryAccess registryAccess, RecipeFilter filter) {
         List<RecipeEdge> allEdges = new ArrayList<>();
+        Map<Item, List<RecipeEdge>> exactByOutput = new HashMap<>();
+        Map<RecipeFilter.Rejection, Integer> rejected = new java.util.EnumMap<>(RecipeFilter.Rejection.class);
+        Map<ResourceLocation, Integer> untrustedSerializers = new java.util.TreeMap<>();
 
         for (Recipe<?> recipe : manager.getAllRecipesFor(RecipeType.CRAFTING)) {
             // Skip any synthetic recipes lingering in a save from a
@@ -98,36 +113,97 @@ public final class CraftGraph {
             ItemStack output = recipe.getResultItem(registryAccess);
             if (output.isEmpty()) continue;
 
-            List<IngredientSlot> slots = new ArrayList<>();
-            for (Ingredient ing : recipe.getIngredients()) {
-                if (ing.isEmpty()) continue;
-                // LinkedHashSet: preserve the ingredient's declared item
-                // order (see IngredientSlot) while still deduping.
-                Set<Item> accepted = new LinkedHashSet<>();
-                for (ItemStack is : ing.getItems()) {
-                    if (!is.isEmpty()) accepted.add(is.getItem());
+            RecipeFilter.Rejection rejection = filter.check(recipe, output);
+            if (rejection != null) {
+                rejected.merge(rejection, 1, Integer::sum);
+                if (rejection == RecipeFilter.Rejection.UNTRUSTED_SERIALIZER) {
+                    ResourceLocation sid = RecipeFilter.serializerId(recipe);
+                    untrustedSerializers.merge(
+                        sid != null ? sid : new ResourceLocation("unknown", "unregistered"), 1, Integer::sum);
                 }
-                if (accepted.isEmpty()) continue;
-                slots.add(new IngredientSlot(accepted));
+                if (rejection.exactOnly()) {
+                    RecipeEdge exact = toEdge(recipe, output);
+                    if (exact != null) {
+                        exactByOutput.computeIfAbsent(output.getItem(), k -> new ArrayList<>()).add(exact);
+                    }
+                }
+                continue;
             }
-            if (slots.isEmpty()) continue;
 
-            RecipeEdge edge = new RecipeEdge(
-                recipe.getId(),
-                slots,
-                output.getItem(),
-                output.getCount(),
-                !recipe.canCraftInDimensions(2, 2),
-                recipe
+            RecipeEdge edge = toEdge(recipe, output);
+            if (edge != null) {
+                allEdges.add(edge);
+            }
+        }
+
+        if (!rejected.isEmpty()) {
+            com.sabbs.fabricate.Fabricate.LOGGER.info(
+                "[FAB-planner] kept {} crafting recipe(s) out of crafting chains (data-carrying recipes stay craftable as a final step; blacklisted ones are off): {}",
+                rejected.values().stream().mapToInt(Integer::intValue).sum(),
+                rejected
             );
-            allEdges.add(edge);
-            byOutput.computeIfAbsent(output.getItem(), k -> new ArrayList<>()).add(edge);
+        }
+        if (!untrustedSerializers.isEmpty()) {
+            com.sabbs.fabricate.Fabricate.LOGGER.info(
+                "[FAB-planner] final-step-only recipe types (add to trustedRecipeSerializers in the server config if they are plain recipes): {}",
+                untrustedSerializers
+            );
+        }
+
+        return fromEdges(allEdges, exactByOutput);
+    }
+
+    /** Edge for {@code recipe}, or null if it has no usable ingredient slots. */
+    private static RecipeEdge toEdge(Recipe<?> recipe, ItemStack output) {
+        List<IngredientSlot> slots = new ArrayList<>();
+        for (Ingredient ing : recipe.getIngredients()) {
+            if (ing.isEmpty()) continue;
+            // LinkedHashSet: preserve the ingredient's declared item
+            // order (see IngredientSlot) while still deduping.
+            Set<Item> accepted = new LinkedHashSet<>();
+            for (ItemStack is : ing.getItems()) {
+                if (!is.isEmpty()) accepted.add(is.getItem());
+            }
+            if (accepted.isEmpty()) continue;
+            slots.add(new IngredientSlot(accepted));
+        }
+        if (slots.isEmpty()) return null;
+
+        return new RecipeEdge(
+            recipe.getId(),
+            slots,
+            output.getItem(),
+            output.getCount(),
+            !recipe.canCraftInDimensions(2, 2),
+            recipe
+        );
+    }
+
+    /**
+     * Indexes an already-built list of edges. {@link #build} funnels through
+     * here; tests call it directly to plan over hand-made or dataset-loaded
+     * recipes without a live {@link RecipeManager}.
+     */
+    public static CraftGraph fromEdges(List<RecipeEdge> edges) {
+        return fromEdges(edges, Map.of());
+    }
+
+    /**
+     * Like {@link #fromEdges(List)}, plus final-step-only edges keyed by
+     * output item (see {@link #getExactRecipesProducing}).
+     */
+    public static CraftGraph fromEdges(List<RecipeEdge> edges, Map<Item, List<RecipeEdge>> exactByOutput) {
+        Map<Item, List<RecipeEdge>> byOutput = new HashMap<>();
+        Map<Item, List<RecipeEdge>> byInput = new HashMap<>();
+
+        for (RecipeEdge edge : edges) {
+            byOutput.computeIfAbsent(edge.outputItem(), k -> new ArrayList<>()).add(edge);
 
             // Index by every distinct item that could fill any input slot, for
             // reachability traversal. Dedup across slots since a recipe with two
             // plank slots should only appear once under each plank type.
             Set<Item> seenInputItems = new HashSet<>();
-            for (IngredientSlot slot : slots) {
+            for (IngredientSlot slot : edge.inputs()) {
                 for (Item item : slot.acceptedItems()) {
                     if (seenInputItems.add(item)) {
                         byInput.computeIfAbsent(item, k -> new ArrayList<>()).add(edge);
@@ -136,7 +212,7 @@ public final class CraftGraph {
             }
         }
 
-        return new CraftGraph(freeze(byOutput), freeze(byInput), List.copyOf(allEdges));
+        return new CraftGraph(freeze(byOutput), freeze(byInput), List.copyOf(edges), freeze(exactByOutput));
     }
 
     /**
@@ -160,6 +236,15 @@ public final class CraftGraph {
     /** All recipes whose output item is {@code item}. Never null, possibly empty. */
     public List<RecipeEdge> getRecipesProducing(Item item) {
         return byOutput.getOrDefault(item, List.of());
+    }
+
+    /**
+     * Final-step-only recipes producing {@code item}: recipes that move item
+     * data (custom serializers, NBT results or ingredients). Never used as
+     * intermediates; {@link ExactCraft} runs them with real stacks.
+     */
+    public List<RecipeEdge> getExactRecipesProducing(Item item) {
+        return exactByOutput.getOrDefault(item, List.of());
     }
 
     /** All recipes that could accept {@code item} in some input slot. */

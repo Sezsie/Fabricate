@@ -23,7 +23,7 @@ mixin {
     config 'fabricate.mixins.json'
 }
 
-version = '1.0.4'
+version = '1.0.6'
 group = 'com.sabbs.fabricate'
 
 base {
@@ -71,20 +71,27 @@ repositories {
         url = "https://cursemaven.com"
     }
     mavenLocal()
+    mavenCentral()
 }
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.3.0'
 
+    // Headless test suite. Planner tests never start a game; they only bootstrap
+    // the vanilla registries (see src/test/java/.../support/HeadlessMinecraft).
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 
     // Recipe viewers compileOnly for API access, runtimeOnly for dev testing.
     // QA-RUN: toggle the runtimeOnly lines below to swap which viewers load.
-    // Currently: EMI only.
+    // Currently: JEI only. Don't enable both: EMI takes priority and
+    // Fabricate's JEI integration switches itself off when EMI is present.
     compileOnly fg.deobf('curse.maven:emi-580555:6420945')
     compileOnly fg.deobf('curse.maven:jei-238222:7391695')
-    runtimeOnly fg.deobf('curse.maven:emi-580555:6420945')
-    // runtimeOnly fg.deobf('curse.maven:jei-238222:7391695')
+    // runtimeOnly fg.deobf('curse.maven:emi-580555:6420945')
+    runtimeOnly fg.deobf('curse.maven:jei-238222:7391695')
 
     // Configured in-game config UI, dev-only. No API usage on our side.
     // 5180900 = Configured 2.2.3 for 1.20.1 Forge.
@@ -134,4 +141,37 @@ processResources {
     filesMatching('META-INF/mods.toml') {
         expand replaceProperties
     }
+}
+
+// ---------------------------------------------------------------------------
+// Test suite (no Minecraft client or server is launched).
+//
+//   gradlew test                                  planner unit tests + vanilla recipe checks
+//   gradlew test -PrecipeData=<dir>               also run scenarios against an extracted modpack
+//                                                 (dir produced by scripts/modpack/fetch_modpack.py)
+//   gradlew test -PvanillaServerJar=<server.jar>  override the vanilla data source (optional)
+//
+// Reports: build/reports/tests/test/index.html
+// Modpack comparison report: build/fabricate-reports/*.json
+// ---------------------------------------------------------------------------
+
+def defaultVanillaJar = fileTree(dir: "${gradle.gradleUserHomeDir}/caches/forge_gradle",
+        include: '**/downloadServer/server.jar').files.min { it.absolutePath }
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+        showStandardStreams = false
+    }
+    systemProperty 'fabricate.recipeData', (findProperty('recipeData') ?: '') as String
+    systemProperty 'fabricate.scenarios', (findProperty('scenarios') ?: '') as String
+    systemProperty 'fabricate.compareWith', (findProperty('compareWith') ?: '') as String
+    systemProperty 'fabricate.vanillaServerJar',
+            (findProperty('vanillaServerJar') ?: (defaultVanillaJar ? defaultVanillaJar.absolutePath : '')) as String
+    systemProperty 'fabricate.reportDir', "${buildDir}/fabricate-reports"
+    systemProperty 'fabricate.projectDir', projectDir.absolutePath
+    // Planner budgets are wall-clock limited; keep the JVM warm but deterministic.
+    jvmArgs '-Xss4m'
 }

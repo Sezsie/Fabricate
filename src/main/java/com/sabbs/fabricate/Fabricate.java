@@ -20,9 +20,9 @@ import org.apache.logging.log4j.Logger;
  * (at least one of EMI or JEI on the client) is enforced at construction
  * time below, where a missing-both situation throws a clear error rather
  * than letting the mod load into a non-functional state. When both are
- * present EMI takes priority. Dedicated servers don't need either:
- * synthetic generation and {@code CraftPacket} live server-side and don't
- * touch viewer code.
+ * present EMI takes priority. Dedicated servers don't need either: planning
+ * and {@code PlannerCraftPacket} handling live server-side and don't touch
+ * viewer code.
  */
 @Mod(Fabricate.MOD_ID)
 public class Fabricate {
@@ -42,21 +42,29 @@ public class Fabricate {
         LOGGER.info("[FAB] registering server config spec");
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, com.sabbs.fabricate.ModConfig.SERVER_SPEC);
 
+        // Server config drives the recipe filter and planner limits; rebuild the
+        // cached graph whenever it loads or is edited so changes apply live.
+        FMLJavaModLoadingContext.get().getModEventBus()
+            .addListener(ServerEvents::onServerConfigChanged);
+
         LOGGER.info("[FAB] registering network channel");
         NetworkHandler.register();
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
-            LOGGER.info("[FAB] client dist  wiring recipe-viewer integrations");
+            LOGGER.info("[FAB] client dist: wiring recipe-viewer integrations");
             // Re-sync opt-out state when CLIENT_ENABLED is toggled in-game; lives
             // on the mod bus, unlike the rest of ClientEvents which is Forge-bus.
             FMLJavaModLoadingContext.get().getModEventBus()
                 .addListener(ClientEvents::onClientConfigReload);
+            // Icon rows in plan tooltips (JEI's "+" button).
+            FMLJavaModLoadingContext.get().getModEventBus()
+                .addListener(com.sabbs.fabricate.client.ItemRowTooltip::registerFactory);
             initClientIntegrations();
         } else {
-            LOGGER.info("[FAB] dedicated server  skipping client integrations");
+            LOGGER.info("[FAB] dedicated server: skipping client integrations");
         }
 
-        LOGGER.info("[FAB] constructor complete  waiting for recipe load");
+        LOGGER.info("[FAB] constructor complete, waiting for recipe load");
         LOGGER.info("================================================================");
     }
 
@@ -67,7 +75,7 @@ public class Fabricate {
         LOGGER.info("[FAB] detected mods: jei={}, emi={}", jei, emi);
 
         // Hard requirement: a recipe viewer is the only way users interact
-        // with synthetics on the client. Without EMI or JEI there's no
+        // with Fabricate on the client. Without EMI or JEI there's no
         // sidebar button, no click-to-craft, nothing the player can see.
         // Fail fast with a readable message instead of loading silently.
         if (!emi && !jei) {
@@ -78,7 +86,7 @@ public class Fabricate {
 
         if (emi) {
             // EMI wins when both are present. Running both sidebars
-            // double-injects buttons and fires duplicate CraftPackets.
+            // double-injects click handling and fires duplicate craft packets.
             com.sabbs.fabricate.integration.emi.EmiCompat.init();
         } else {
             com.sabbs.fabricate.integration.jei.JeiCompat.init();

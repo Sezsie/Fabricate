@@ -9,7 +9,9 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public class NetworkHandler {
-    private static final String PROTOCOL_VERSION = "1";
+    // "2": PlannerCraftPacket gained an optional recipe id. Mismatched client and
+    // server builds are refused at login instead of misreading the packet.
+    private static final String PROTOCOL_VERSION = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(Fabricate.MOD_ID, "main"),

@@ -6,6 +6,10 @@ license="All Rights Reserved"
 modId="fabricate"
 version="${mod_version}"
 displayName="Fabricate"
+# Shown in the Mods screen. Pulled from the Modrinth project icon (fabricate-it).
+logoFile="logo.png"
+# Keep the pixel-art icon crisp when scaled.
+logoBlur=false
 description='''Craft your items using base materials!'''
 
 [[dependencies.fabricate]]
